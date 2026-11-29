@@ -501,7 +501,8 @@ sobre reordenação de memória).
 O aluno que fez a prova presencial abre o próprio resultado informando
 **matrícula, CPF e data de nascimento**: nota, percentual, o ponto a que tem
 direito, cada resposta comparada ao gabarito e, por fim, a escolha da
-disciplina que recebe o acréscimo. Não há usuário nem senha.
+disciplina que recebe o acréscimo e o **código de confirmação de presença**.
+Não há usuário nem senha.
 
 ### 12.1 Regra do ponto
 
@@ -555,7 +556,7 @@ não bate com o do banco) e dois alunos com `--sem-acrescimo`. A linha
 
 Mudar `ITERACOES` ou `SAL` invalida os tokens já cadastrados na planilha.
 
-### 12.4 Registro da disciplina (Google Apps Script)
+### 12.4 Registro da disciplina e da presença (Google Apps Script)
 
 A escolha vai para uma planilha Google **privada**, por um app da web do
 Apps Script (`ferramentas/apps_script/Codigo.gs`). A planilha nunca fica
@@ -571,8 +572,8 @@ pública. Configuração, uma vez:
    pode acessar: **qualquer pessoa**. Copie a URL que termina em `/exec`.
 4. Regere com `--url-registro <URL>` e publique.
 
-O script cria as abas **Escolhas** (uma linha por aluno, a escolha vigente)
-e **Historico** (toda gravação). O aluno pode trocar a escolha até o
+O script cria as abas **Escolhas** (uma linha por aluno, o registro vigente)
+e **Historico** (toda gravação). O aluno pode trocar o que registrou até o
 `PRAZO`. Ao editar o `Codigo.gs`, publique uma **nova versão** da mesma
 implantação (Implantar → Gerenciar implantações → editar) para manter a URL.
 
@@ -580,3 +581,46 @@ Se a URL responder "Access Denied" (403), a implantação não está liberada
 para **qualquer pessoa** — o navegador do aluno não tem login Google. Contas
 Google Workspace costumam bloquear essa opção; nesse caso, publique a partir
 de uma conta Google pessoal.
+
+### 12.5 A coluna `Cod. de Presença`
+
+Sexta coluna das abas Escolhas e Historico: o código alfanumérico que o aluno
+recebeu no dia da avaliação. **Campo livre e opcional** — não existe lista de
+códigos válidos para conferir, então o script aceita o que vier, normalizando
+espaços e cortando em 60 caracteres.
+
+**Disciplina e código são independentes.** Cada gravação mexe só no campo que
+veio no pedido e preserva o outro, porque o aluno pode ter escolhido a
+disciplina antes de a coluna existir, ou querer informar a presença sem ter
+escolhido nada. Por isso a linha pode existir com um dos dois vazio, e o
+`escolhaAtual()` devolve `''` em vez de `null` nesses casos. O site manda o
+código sempre, inclusive vazio — é assim que o aluno apaga um código digitado
+errado — e manda a disciplina só quando há uma selecionada.
+
+Dois cuidados que o código tem e que não devem ser removidos:
+
+- **A migração do cabeçalho.** As abas criadas antes desta coluna têm cinco
+  colunas, e o `aba()` antigo só escrevia o cabeçalho ao **criar** a aba — o
+  valor cairia numa coluna F sem título. O `ajustarCabecalho()` confere a cada
+  chamada e só escreve quando está diferente do esperado.
+- **O formato de texto antes do valor.** Campo livre indo para planilha é
+  vetor de injeção de fórmula: um aluno que digitasse `=IMPORTXML(...)`
+  plantaria uma fórmula viva na planilha. Numa célula já formatada como texto
+  (`setNumberFormat('@')`) o Sheets guarda a string como literal, e é por isso
+  que o `escreverLinha()` aplica o formato **antes** do `setValues()`.
+
+Os dois alunos gerados com `--sem-acrescimo` não têm linha na aba Alunos
+(ver `cifrar()`), então não têm token válido e **não conseguem registrar
+código de presença**. Decisão consciente: a tela deles continua sendo só
+consulta. Para incluí-los seria preciso regerar com as entradas de §12.3.
+
+O arquivo é testado fora do Google, sem precisar de planilha nem de conta:
+
+```bash
+node ferramentas/apps_script/teste_codigo.js
+```
+
+A suíte monta um Sheets de mentira e exercita o `doPost` real — migração do
+cabeçalho, merge entre os dois campos, recusas, prazo e injeção de fórmula.
+Rode-a antes de colar uma versão nova do `Codigo.gs` no editor do Apps
+Script, onde um erro só aparece quando um aluno esbarra nele.

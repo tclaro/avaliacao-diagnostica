@@ -937,8 +937,9 @@
     app.appendChild(el('div', { class: 'cabecalho-questao' }, [
       el('h2', { texto: 'Meu resultado na avaliação presencial' }),
       el('p', { class: 'tema',
-                texto: 'Informe seus dados para ver sua nota, suas respostas e ' +
-                       'escolher a disciplina que vai receber o acréscimo.' })
+                texto: 'Informe seus dados para ver sua nota e suas respostas, ' +
+                       'escolher a disciplina que vai receber o acréscimo e ' +
+                       'informar o código de confirmação de presença.' })
     ]));
 
     var matricula = campo('Matrícula', { inputmode: 'numeric', autocomplete: 'off',
@@ -1071,7 +1072,7 @@
     ]));
   }
 
-  /* -------------------------------------------- escolha da disciplina */
+  /* ------------------------------- escolha da disciplina e presenca */
 
   /* O registro vai para uma planilha privada do professor, por um app da web
      do Google Apps Script (ferramentas/apps_script/Codigo.gs). O corpo vai
@@ -1089,9 +1090,10 @@
   }
 
   function secaoDisciplina(a) {
-    var secao = el('section', { class: 'disciplina' }, [
-      el('h3', { texto: 'Onde usar o ponto' })
-    ]);
+    /* O titulo so fala em presenca depois das saidas antecipadas: quem nao
+       usa o ponto nao tem linha na planilha e nao registra nada. */
+    var titulo = el('h3', { texto: 'Onde usar o ponto' });
+    var secao = el('section', { class: 'disciplina' }, [titulo]);
     if (a.usa_ponto === false) {
       secao.appendChild(el('p', { texto: 'Para você, esta consulta serve só para ' +
         'conferir o resultado: o acréscimo não será lançado em nenhuma ' +
@@ -1104,7 +1106,9 @@
       return secao;
     }
 
-    var situacao = el('p', { class: 'situacao', texto: 'Consultando sua escolha…' });
+    titulo.textContent = 'Onde usar o ponto e confirmação de presença';
+
+    var situacao = el('p', { class: 'situacao', texto: 'Consultando seu registro…' });
     secao.appendChild(situacao);
 
     var seletor = el('select', { id: 'disciplina' });
@@ -1113,12 +1117,22 @@
       seletor.appendChild(el('option', { value: d.nome, texto: d.nome }));
     });
 
-    var botao = el('button', { type: 'submit', texto: 'Registrar escolha' });
+    /* Campo livre: nao ha lista de codigos para conferir. O maxlength e o
+       mesmo limite que o Apps Script aplica do lado de la. */
+    var codigo = campo('Código de confirmação de presença',
+                       { type: 'text', id: 'cod-presenca', maxlength: '60',
+                         autocomplete: 'off', autocapitalize: 'characters',
+                         spellcheck: 'false' },
+                       'Código alfanumérico informado no dia da avaliação. ' +
+                       'Opcional: pode ficar em branco.');
+
+    var botao = el('button', { type: 'submit', texto: 'Registrar' });
     var mensagem = el('p', { class: 'mensagem-form', role: 'alert' });
     var form = el('form', { class: 'formulario' }, [
       el('label', { class: 'campo' }, [
         el('span', { class: 'rotulo-campo', texto: 'Disciplina' }), seletor
       ]),
+      codigo.bloco,
       mensagem, el('div', { class: 'acoes' }, [botao])
     ]);
     form.hidden = true;
@@ -1126,30 +1140,47 @@
 
     function mostrar(resp) {
       if (!resp.ok) {
-        situacao.textContent = 'Não foi possível consultar sua escolha agora.';
+        situacao.textContent = 'Não foi possível consultar seu registro agora.';
         return;
       }
-      var e = resp.escolha;
-      situacao.textContent = e
+      /* A linha pode existir so com o codigo: quem informou a presenca e
+         ainda nao escolheu a disciplina tem escolha.disciplina vazia. */
+      var e = resp.escolha || {};
+      var texto = e.disciplina
         ? 'Escolha registrada: ' + e.disciplina + ' (em ' + e.quando + ').'
         : 'Você ainda não escolheu a disciplina.';
+      texto += e.codigo
+        ? ' Código de presença informado: ' + e.codigo + '.'
+        : ' Nenhum código de presença informado.';
+      situacao.textContent = texto;
       if (resp.prazo) {
         situacao.appendChild(document.createTextNode(resp.aberto
-          ? ' Você pode trocar até ' + new Date(resp.prazo).toLocaleString('pt-BR') + '.'
-          : ' O prazo para escolher terminou.'));
+          ? ' Você pode alterar até ' + new Date(resp.prazo).toLocaleString('pt-BR') + '.'
+          : ' O prazo para alterar terminou.'));
       }
       form.hidden = !resp.aberto;
-      botao.textContent = e ? 'Trocar escolha' : 'Registrar escolha';
-      if (e) seletor.value = e.disciplina;
+      botao.textContent = (e.disciplina || e.codigo) ? 'Atualizar' : 'Registrar';
+      if (e.disciplina) seletor.value = e.disciplina;
+      codigo.entrada.value = e.codigo || '';
     }
 
+    /* O codigo vai sempre, inclusive vazio — e assim que o aluno apaga um
+       codigo digitado errado. A disciplina so vai quando ha uma selecionada,
+       para que quem veio so informar a presenca nao receba
+       "disciplina_invalida" nem perca a escolha ja registrada. */
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       var d = seletor.value;
-      if (!d) { mensagem.textContent = 'Escolha a disciplina.'; return; }
+      var c = codigo.entrada.value;
+      if (!d && !c.replace(/\s/g, '')) {
+        mensagem.textContent = 'Escolha a disciplina ou informe o código de presença.';
+        return;
+      }
+      var corpo = { acao: 'registrar', token: sessao.token, codigo: c };
+      if (d) corpo.disciplina = d;
       botao.disabled = true;
       mensagem.textContent = 'Registrando…';
-      chamarRegistro({ acao: 'registrar', token: sessao.token, disciplina: d })
+      chamarRegistro(corpo)
         .then(function (resp) {
           botao.disabled = false;
           if (resp.ok) {
@@ -1157,7 +1188,7 @@
             mostrar(resp);
           } else {
             mensagem.textContent = resp.erro === 'prazo_encerrado'
-              ? 'O prazo para escolher terminou.'
+              ? 'O prazo para alterar terminou.'
               : 'Não foi possível registrar. Tente de novo.';
           }
         }, function () {
@@ -1167,7 +1198,7 @@
     });
 
     chamarRegistro({ acao: 'consultar', token: sessao.token }).then(mostrar, function () {
-      situacao.textContent = 'Não foi possível consultar sua escolha agora. ' +
+      situacao.textContent = 'Não foi possível consultar seu registro agora. ' +
         'Recarregue a página mais tarde.';
     });
     return secao;
